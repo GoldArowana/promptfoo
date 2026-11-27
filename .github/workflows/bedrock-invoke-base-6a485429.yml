@@ -1,0 +1,82 @@
+name: Validate Promptfoo Bedrock InvokeModel baseline
+on:
+  push:
+    branches:
+      - codex-ci/bedrock-invoke-base-6a485429
+permissions:
+  contents: read
+jobs:
+  verify-baseline:
+    if: github.repository == 'GoldArowana/promptfoo'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      HUSKY: '0'
+      SOURCE_COMMIT: '485074451bd3c77a0abf000bc9a960499a86f286'
+      SOURCE_TREE: '6abfbc65eead1d30927909e410449ebea0c0c95e'
+      SOURCE_REPO: 'promptfoo/promptfoo'
+      SOURCE_REF: 'refs/heads/main'
+      PROMPTFOO_DISABLE_TELEMETRY: 'true'
+      PROMPTFOO_DISABLE_UPDATE: 'true'
+      PROMPTFOO_DISABLE_REMOTE_GENERATION: 'true'
+      PROMPTFOO_DISABLE_SHARING: 'true'
+      AWS_EC2_METADATA_DISABLED: 'true'
+    steps:
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: promptfoo/promptfoo
+          ref: '485074451bd3c77a0abf000bc9a960499a86f286'
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: ${{ github.sha }}
+          path: witness
+          sparse-checkout: validation/bedrock-invoke-base-6a485429/
+          persist-credentials: false
+      - name: Bind actual runtime, event and source objects
+        working-directory: source
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REPOSITORY" = GoldArowana/promptfoo
+          test "$GITHUB_REF" = refs/heads/codex-ci/bedrock-invoke-base-6a485429
+          test "$(git -C ../witness rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$GITHUB_SHA" != "$SOURCE_COMMIT"
+          test "$(node --version)" = v24.22.3
+          test "$(npm --version | cut -d. -f1)" = 11
+          printf 'RUNTIME node=%s npm=%s\n' "$(node --version)" "$(npm --version)"
+          test "$(git remote get-url origin)" = "https://github.com/$SOURCE_REPO"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          git diff HEAD --exit-code
+          printf 'CI_EVENT repo=%s ref=%s event_sha=%s\n' "$GITHUB_REPOSITORY" "$GITHUB_REF" "$GITHUB_SHA"
+          printf 'SOURCE_BINDING repo=%s observed_ref=%s commit=%s tree=%s\n' "$SOURCE_REPO" "$SOURCE_REF" "$SOURCE_COMMIT" "$SOURCE_TREE"
+      - name: Bootstrap pinned source using npm ci
+        working-directory: source
+        run: |
+          npm ci --no-audit --no-fund
+          git diff HEAD --exit-code
+      - name: Exercise the upstream CLI via a loopback Bedrock response
+        working-directory: source
+        run: |
+          fixture="$GITHUB_WORKSPACE/witness/validation/bedrock-invoke-base-6a485429/bedrock-invoke-base.mjs"
+          printf '%s  %s\n' c259903e27fb29ab975abdcbdb355e3315e5bee10137c852211bf7955cca35d2 "$fixture" | sha256sum --check
+          node "$fixture"
+      - name: Run the upstream Bedrock provider unit suite
+        working-directory: source
+        run: npm test -- test/providers/bedrock/index.test.ts
+      - name: Always verify exact tracked source remains unchanged
+        if: always()
+        working-directory: source
+        run: |
+          test "$(git remote get-url origin)" = "https://github.com/$SOURCE_REPO"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          git diff HEAD --exit-code
+          test -z "$(git status --porcelain --untracked-files=no)"
+          echo PROMPTFOO_EXACT_TRACKED_SOURCE_UNCHANGED
