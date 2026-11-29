@@ -1,0 +1,79 @@
+name: Validate Promptfoo JSON export durability baseline
+on:
+  push:
+    branches:
+      - codex-ci/export-durability-base-1296ada0
+permissions:
+  contents: read
+jobs:
+  verify-baseline:
+    if: github.repository == 'GoldArowana/promptfoo'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      HUSKY: '0'
+      SOURCE_COMMIT: '0ffeacd7bf1d41a53af0800fc4c6fb9e7bffe255'
+      SOURCE_TREE: 'dc39a49ca97156334739e1978f0ceed204afc32c'
+      SOURCE_REPO: 'promptfoo/promptfoo'
+      SOURCE_REF: 'refs/heads/main'
+      PROMPTFOO_DISABLE_TELEMETRY: 'true'
+      PROMPTFOO_DISABLE_UPDATE: 'true'
+      PROMPTFOO_DISABLE_REMOTE_GENERATION: 'true'
+      PROMPTFOO_DISABLE_SHARING: 'true'
+      AWS_EC2_METADATA_DISABLED: 'true'
+    steps:
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: promptfoo/promptfoo
+          ref: '0ffeacd7bf1d41a53af0800fc4c6fb9e7bffe255'
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: ${{ github.sha }}
+          path: witness
+          sparse-checkout: validation/export-durability-base-1296ada0/
+          persist-credentials: false
+      - name: Bind actual runtime, event and source objects
+        working-directory: source
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REPOSITORY" = GoldArowana/promptfoo
+          test "$GITHUB_REF" = refs/heads/codex-ci/export-durability-base-1296ada0
+          test "$(git -C ../witness rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$GITHUB_SHA" != "$SOURCE_COMMIT"
+          test "$(node --version)" = v24.22.3
+          test "$(npm --version | cut -d. -f1)" = 11
+          printf 'RUNTIME node=%s npm=%s\n' "$(node --version)" "$(npm --version)"
+          test "$(git remote get-url origin)" = "https://github.com/$SOURCE_REPO"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          git diff HEAD --exit-code
+          printf 'CI_EVENT repo=%s ref=%s event_sha=%s\n' "$GITHUB_REPOSITORY" "$GITHUB_REF" "$GITHUB_SHA"
+          printf 'SOURCE_BINDING repo=%s observed_ref=%s commit=%s tree=%s\n' "$SOURCE_REPO" "$SOURCE_REF" "$SOURCE_COMMIT" "$SOURCE_TREE"
+      - name: Bootstrap pinned source using npm ci
+        working-directory: source
+        run: |
+          npm ci --no-audit --no-fund
+          git diff HEAD --exit-code
+      - name: Exercise exact local import and JSON export CLI
+        working-directory: source
+        run: |
+          fixture="$GITHUB_WORKSPACE/witness/validation/export-durability-base-1296ada0/export-baseline.py"
+          printf '%s  %s\n' f673b5df3e2fd3413fe3987f0c4e227321f6e7f328a56f4165f3476445ad6256 "$fixture" | sha256sum --check
+          python3 "$fixture"
+      - name: Always verify exact tracked source remains unchanged
+        if: always()
+        working-directory: source
+        run: |
+          test "$(git remote get-url origin)" = "https://github.com/$SOURCE_REPO"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          git diff HEAD --exit-code
+          test -z "$(git status --porcelain --untracked-files=no)"
+          echo PROMPTFOO_EXACT_TRACKED_SOURCE_UNCHANGED
